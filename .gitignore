@@ -1,0 +1,17 @@
+# The venv is rebuilt on each computer, so don't save it
+.venv/
+
+# Python's auto-generated cache files
+__pycache__/
+
+# Test outputs and half-finished files
+*.srt
+*.srt.tmp
+*.log
+
+# Never commit video files
+*.mkv
+*.mp4
+*.avi
+*.mov
+*.webm
