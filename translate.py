@@ -15,9 +15,16 @@ from faster_whisper import WhisperModel
 from srt_writer import format_timestamp, segments_to_srt
 
 
-def make_subtitles(video_path, srt_path, model_name="small"):
+class Cancelled(Exception):
+    """Raised when the user pressed Cancel."""
+
+
+def make_subtitles(video_path, srt_path, model_name="small",
+                   on_progress=None, stop=None):
     """Translate the video's speech to English and save it as srt_path.
 
+    on_progress: optional function, called with a number from 0 to 1.
+    stop: optional threading.Event; when it is set, stop and raise Cancelled.
     Returns the number of subtitles. Raises ValueError with a readable
     message if the file can't be used.
     """
@@ -41,23 +48,36 @@ def make_subtitles(video_path, srt_path, model_name="small"):
     model = WhisperModel(model_name, device="cpu", compute_type="int8")
     load_seconds = time.perf_counter() - start
 
+    tmp_path = srt_path + ".tmp"
     start = time.perf_counter()
     segments = []
     try:
+        if stop and stop.is_set():  # Cancel pressed while the model loaded
+            raise Cancelled()
         # Nothing is translated yet here; the work happens in the loop below.
         pieces, info = model.transcribe(video_path, task="translate", vad_filter=True)
         print(f"Detected language: {info.language} "
               f"({info.language_probability:.0%} sure)")
+        if on_progress:
+            on_progress(0.0)  # tells the window: translating has started
         for piece in pieces:
-            done = piece.end / info.duration if info.duration else 0
+            done = min(piece.end / info.duration, 1.0) if info.duration else 0
             print(f"{done:4.0%}  [{format_timestamp(piece.start)}] {piece.text.strip()}")
             segments.append((piece.start, piece.end, piece.text))
+            if on_progress:
+                on_progress(done)
+            if stop and stop.is_set():
+                raise Cancelled()
+    except Cancelled:
+        if os.path.exists(tmp_path):  # only our own temporary file
+            os.remove(tmp_path)
+        print("Cancelled.")
+        raise  # pass the Cancelled on to whoever called us
     except Exception as e:
         raise ValueError(f"Could not translate {video_path}: {e}")
     translate_seconds = time.perf_counter() - start
 
     # Write to .tmp first, then rename, so a crash never leaves a half .srt.
-    tmp_path = srt_path + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         f.write(segments_to_srt(segments))
     os.replace(tmp_path, srt_path)
